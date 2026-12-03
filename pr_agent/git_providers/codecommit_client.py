@@ -26,6 +26,7 @@ class CodeCommitPullRequestResponse:
     """
 
     def __init__(self, json: dict):
+        self.author_arn = json.get("authorArn")
         self.title = json.get("title", "")
         self.description = json.get("description", "")
 
@@ -53,18 +54,22 @@ class CodeCommitClient:
     CodeCommitClient is a wrapper around the AWS boto3 SDK for the CodeCommit client
     """
 
-    def __init__(self):
+    def __init__(self, region_name: str | None = None):
         self.boto_client = None
         self.comments_page_size = 100
+        self.region_name = region_name
 
     def is_supported(self, capability: str) -> bool:
-        if capability in ["gfm_markdown"]:
+        if capability == "gfm_markdown":
             return False
         return True
 
     def _connect_boto_client(self):
         try:
-            self.boto_client = boto3.client("codecommit")
+            if self.region_name is None:
+                self.boto_client = boto3.client("codecommit")
+            else:
+                self.boto_client = boto3.client("codecommit", region_name=self.region_name)
         except Exception as e:
             raise ValueError(f"Failed to connect to AWS CodeCommit: {e}") from e
 
@@ -108,10 +113,7 @@ class CodeCommitClient:
         except Exception as e:
             raise ValueError(f"CodeCommit cannot retrieve differences for {source_commit}..{destination_commit}") from e
 
-        output = []
-        for json in differences:
-            output.append(CodeCommitDifferencesResponse(json))
-        return output
+        return [CodeCommitDifferencesResponse(diff) for diff in differences]
 
     def get_file(self, repo_name: str, file_path: str, sha_hash: str, optional: bool = False):
         """
