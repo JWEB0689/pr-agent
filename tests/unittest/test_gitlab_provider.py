@@ -11,7 +11,8 @@ from gitlab.exceptions import (
     GitlabGetError,
     GitlabUpdateError,
 )
-from gitlab.v4.objects import ProjectFile, ProjectMergeRequest, ProjectMergeRequestManager
+from gitlab.v4.objects import ProjectFile
+from gitlab.v4.objects.merge_requests import ProjectMergeRequest, ProjectMergeRequestManager
 from requests.exceptions import RequestException
 
 from pr_agent.algo.comment_identity import PRCodeSuggestionsIdentity, PRReviewHeader, PRReviewIdentity
