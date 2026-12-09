@@ -3568,8 +3568,8 @@ class GitLabProvider(GitProvider):
         """
         max_tokens = get_settings().get("CONFIG.MAX_COMMITS_TOKENS", None)
         try:
-            commits = list(self.mr.commits(per_page=100)._list)
-            commit_messages_list = [commit['message'] for commit in commits]
+            commits = list(self.mr.commits(per_page=100))
+            commit_messages_list = [getattr(commit, 'message', '') or '' for commit in commits]
             commit_messages_str = "\n".join([f"{i + 1}. {message}" for i, message in enumerate(commit_messages_list)])
             if commits:
                 self._cache_latest_commit_url(commits[0])
