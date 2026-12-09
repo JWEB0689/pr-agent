@@ -17,7 +17,7 @@ maintainers = [
 
 description = "PR-Agent aims to help efficiently review and handle pull requests, by providing AI feedback and suggestions."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.15"
 keywords = ["AI", "Agents", "Pull Request", "Automation", "Code Review"]
 license = { file = "LICENSE" }
 
