@@ -1,4 +1,5 @@
 from datetime import datetime
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ from gitlab.exceptions import (
     GitlabUpdateError,
 )
 from gitlab.v4.objects import ProjectFile, ProjectMergeRequest, ProjectMergeRequestManager
+from gitlab.v4.objects.files import ProjectFileManager
 from requests.exceptions import RequestException
 
 from pr_agent.algo.comment_identity import PRCodeSuggestionsIdentity, PRReviewHeader, PRReviewIdentity
@@ -20,6 +22,7 @@ from pr_agent.git_providers.git_provider import (
     ConcurrentFileUpdateError,
     FileContentSnapshot,
     IncrementalPR,
+    _GLOBAL_SETTINGS_CACHE,
 )
 from pr_agent.git_providers.gitlab_provider import (
     GitLabProvider,
@@ -797,8 +800,6 @@ class TestGitLabProvider:
         mock_project.files.create.assert_not_called()
 
     def test_guarded_write_serializes_captured_commit_through_real_sdk(self, gitlab_provider, mock_project):
-        from gitlab.v4.objects.files import ProjectFileManager
-
         manager = MagicMock()
         manager.parent_attrs = {}
         manager._update_attrs = ProjectFileManager._update_attrs
@@ -962,8 +963,6 @@ class TestGitLabProvider:
         assert callable(gitlab_provider.create_or_update_pr_file)
 
     def test_method_signature_compatibility(self, gitlab_provider):
-        import inspect
-
         sig = inspect.signature(gitlab_provider.create_or_update_pr_file)
         params = list(sig.parameters.keys())
 
@@ -2584,10 +2583,9 @@ class TestGitLabProvider:
 @pytest.fixture(autouse=True)
 def _clear_global_settings_cache():
     # The group global-settings cache is process-level; clear it between tests.
-    from pr_agent.git_providers import git_provider as _gp
-    _gp._GLOBAL_SETTINGS_CACHE.clear()
+    _GLOBAL_SETTINGS_CACHE.clear()
     yield
-    _gp._GLOBAL_SETTINGS_CACHE.clear()
+    _GLOBAL_SETTINGS_CACHE.clear()
 
 
 class TestGitLabGlobalSettings:
@@ -3200,7 +3198,6 @@ class TestGitLabIncrementalReview:
         # repository_compare may yield object-shaped entries; downstream consumers
         # (filter_ignored, get_diff_files) subscript entries as dicts, so the collector
         # must normalize objects instead of storing them as-is.
-        from types import SimpleNamespace
         gitlab_provider.mr.notes.list.return_value = [
             self._make_note(7, "## PR Reviewer Guide 🔍\nbody", "2024-05-01T10:00:00Z"),
         ]
@@ -3291,7 +3288,6 @@ class TestGitLabIncrementalReview:
         assert gitlab_provider.incremental.is_incremental is True
         assert gitlab_provider.unreviewed_files_map == {}
         mock_project.repository_compare.assert_not_called()
-
 
     def test_get_incremental_commits_invalidates_cached_diff_files(self, gitlab_provider):
         # Server mode caches the provider per PR URL: a diff computed by an earlier command

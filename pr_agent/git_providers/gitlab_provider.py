@@ -479,9 +479,7 @@ class GitLabProvider(GitProvider):
             path = parser.get(section, "path", fallback=None)
             url = parser.get(section, "url", fallback=None)
             if path and url:
-                path = path.strip().strip('"').strip("'")
-                url = url.strip().strip('"').strip("'")
-                out[path] = url
+                out[path.strip('"\' ')] = url.strip('"\' ')
         return out
 
     def _superproject_path(self) -> str | None:
@@ -648,7 +646,6 @@ class GitLabProvider(GitProvider):
             if "Subproject commit" not in patch:
                 continue
 
-            # Extract old/new SHAs from the hunk
             old_m = re.search(r"^-Subproject commit ([0-9a-f]{7,40})", patch, re.MULTILINE)
             new_m = re.search(r"^\+Subproject commit ([0-9a-f]{7,40})", patch, re.MULTILINE)
             if not (old_m and new_m):
@@ -677,7 +674,6 @@ class GitLabProvider(GitProvider):
 
             get_logger().info(f"[submodule] {sub_path} url={repo_url} -> proj_path={proj_path}")
             sub_diffs = self._compare_submodule(proj_path, old_sha, new_sha)
-            # gitlab.url is the API address, which need not be the one people browse; it is only the fallback.
             sub_web_url = self._submodule_web_urls.get(proj_path) or f"{self.gl.url}/{quote(proj_path, safe='/')}"
             if sub_diffs:
                 self._submodule_links[sub_path] = f"{sub_web_url}/-/compare/{old_sha}...{new_sha}"
@@ -686,7 +682,6 @@ class GitLabProvider(GitProvider):
                 sd_old = sd.get("old_path") or sd.get("a_path") or ""
                 sd_new = sd.get("new_path") or sd.get("b_path") or sd_old
                 if sd_new:
-                    # A file deleted by the bump only exists at the old commit.
                     sd_sha = old_sha if sd.get("deleted_file") else new_sha
                     self._submodule_links[f"{sub_path}/{sd_new}"] = (
                         f"{sub_web_url}/-/blob/{sd_sha}/{quote(sd_new, safe='/')}"
@@ -698,7 +693,6 @@ class GitLabProvider(GitProvider):
                     "new_file": sd.get("new_file", False),
                     "deleted_file": sd.get("deleted_file", False),
                     "renamed_file": sd.get("renamed_file", False),
-                    # Skip parent reads only when both refs keep the gitlink at the same path.
                     "_submodule_child": (
                         ch.get("a_mode") == ch.get("b_mode") == "160000"
                         and ch.get("old_path") == ch.get("new_path")
@@ -3568,8 +3562,8 @@ class GitLabProvider(GitProvider):
         """
         max_tokens = get_settings().get("CONFIG.MAX_COMMITS_TOKENS", None)
         try:
-            commits = list(self.mr.commits(per_page=100)._list)
-            commit_messages_list = [commit['message'] for commit in commits]
+            commits = list(self.mr.commits(per_page=100))
+            commit_messages_list = [getattr(commit, 'message', '') or '' for commit in commits]
             commit_messages_str = "\n".join([f"{i + 1}. {message}" for i, message in enumerate(commit_messages_list)])
             if commits:
                 self._cache_latest_commit_url(commits[0])
