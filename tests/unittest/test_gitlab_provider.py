@@ -3200,7 +3200,6 @@ class TestGitLabIncrementalReview:
         # repository_compare may yield object-shaped entries; downstream consumers
         # (filter_ignored, get_diff_files) subscript entries as dicts, so the collector
         # must normalize objects instead of storing them as-is.
-        from types import SimpleNamespace
         gitlab_provider.mr.notes.list.return_value = [
             self._make_note(7, "## PR Reviewer Guide 🔍\nbody", "2024-05-01T10:00:00Z"),
         ]

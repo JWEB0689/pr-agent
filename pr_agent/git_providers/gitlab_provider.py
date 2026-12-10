@@ -1705,11 +1705,10 @@ class GitLabProvider(GitProvider):
         if (cached_url := getattr(self, "_latest_commit_url", None)) is not None:
             return cached_url
         try:
-            url = self.mr.commits().next().web_url
-            if isinstance(url, str) and url:
-                self._latest_commit_url = url
-            return url
-        except StopIteration: # no commits
+            latest = next(iter(self.mr.commits()))
+            self._cache_latest_commit_url(latest)
+            return getattr(self, "_latest_commit_url", "") or ""
+        except StopIteration:  # no commits
             return ""
         except (GitlabError, RequestException, AttributeError) as e:
             get_logger().exception(f"Could not get latest commit URL: {e}")
@@ -2709,10 +2708,7 @@ class GitLabProvider(GitProvider):
                     new_code_snippet = original_suggestion['new_code_snippet']
                     content = original_suggestion['suggestion_summary']
                     label = original_suggestion['category']
-                    if 'score' in original_suggestion:
-                        score = original_suggestion['score']
-                    else:
-                        score = 7
+                    score = original_suggestion.get('score', 7)
                 else:
                     line_start = original_suggestion['relevant_lines_start']
                     line_end = original_suggestion['relevant_lines_end']
@@ -2884,8 +2880,8 @@ class GitLabProvider(GitProvider):
                         f"{relevant_lines_start}-{relevant_lines_end} for '{relevant_file}'"
                     )
                     continue
-                range = relevant_lines_end - relevant_lines_start # no need to add 1
-                body = body.replace('```suggestion', f'```suggestion:-0+{range}')
+                line_offset = relevant_lines_end - relevant_lines_start  # no need to add 1
+                body = body.replace('```suggestion', f'```suggestion:-0+{line_offset}')
                 lines = split_diff_lines(target_file.head_file) if target_file.head_file else []
                 if target_file.head_file and not 0 < relevant_lines_start <= len(lines):
                     get_logger().warning(
@@ -2980,8 +2976,8 @@ class GitLabProvider(GitProvider):
 
     def remove_initial_comment(self):
         try:
-            for comment in self.temp_comments:
-                self.remove_comment(comment)
+            while self.temp_comments:
+                self.remove_comment(self.temp_comments.pop())
         except (GitlabError, RequestException, AttributeError) as e:
             get_logger().exception(f"Failed to remove temp comments, error: {e}")
 
@@ -3568,8 +3564,12 @@ class GitLabProvider(GitProvider):
         """
         max_tokens = get_settings().get("CONFIG.MAX_COMMITS_TOKENS", None)
         try:
-            commits = list(self.mr.commits(per_page=100)._list)
-            commit_messages_list = [commit['message'] for commit in commits]
+            raw_commits = self.mr.commits(per_page=100)
+            commits = list(getattr(raw_commits, "_list", raw_commits))
+            commit_messages_list = [
+                (c.get("message") if isinstance(c, dict) else getattr(c, "message", "")) or ""
+                for c in commits
+            ]
             commit_messages_str = "\n".join([f"{i + 1}. {message}" for i, message in enumerate(commit_messages_list)])
             if commits:
                 self._cache_latest_commit_url(commits[0])
@@ -3617,7 +3617,7 @@ class GitLabProvider(GitProvider):
         if "gitlab." not in repo_url_to_clone:
             get_logger().error(f"Repo URL: {redact_credentials(repo_url_to_clone)} is not a valid gitlab URL.")
             return None
-        (scheme, base_url) = repo_url_to_clone.split("gitlab.")
+        (scheme, base_url) = repo_url_to_clone.split("gitlab.", 1)
         access_token = getattr(self.gl, 'oauth_token', None) or getattr(self.gl, 'private_token', None)
         if not all([scheme, access_token, base_url]):
             get_logger().error(f"Either no access token found, or repo URL: {redact_credentials(repo_url_to_clone)} "
