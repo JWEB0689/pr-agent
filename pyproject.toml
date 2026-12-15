@@ -166,7 +166,7 @@ dev = [
 ]
 
 [tool.uv]
-# Keep the floor aligned with the patched uv release used by Docker and CI.
+# Keep the floor on Dependabot's supported release; Docker and CI may use newer versions.
 required-version = ">=0.13.7"
 
 [tool.ruff]
