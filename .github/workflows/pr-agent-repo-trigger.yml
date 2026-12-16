@@ -32,9 +32,7 @@ on:
       - "Provider smoke"
       - "Publish"
       - "Release Drafter"
-      - "Copilot"
       - "GitHub Advanced Security"
-      - "Copilot cloud agent"
       - "Dependabot Updates"
       - "Dependency Graph"
     types: [completed]
