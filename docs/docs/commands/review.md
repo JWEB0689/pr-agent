@@ -46,8 +46,14 @@ pr-agent --pr_url https://github.com/org/repo/pull/123 --json-output review.json
 ```
 
 The JSON file is written after the review completes. Place `--json-output` before `review` or `review_pr`.
-Its `coverage` object lists the files the token budget or chunk-call limit kept out of the review (`files_not_reviewed`)
-and those whose patches were clipped to fit the token budget (`files_partially_reviewed`).
+Its `coverage` object lists files omitted by the token budget or chunk-call limit, as well as
+deletions represented only by filename notices (`files_not_reviewed`), and those whose patches
+were clipped to fit the token budget (`files_partially_reviewed`).
+Files excluded by file-type filtering are not included in these coverage lists.
+Filename notices are optional context, not reviewed source; filtered-file notices take priority
+when both kinds compete for the remaining request budget.
+Filename notices supplement source changes and do not trigger a model call on their own.
+A deletion-only PR without source changes to analyze is skipped, even when deletion patches are available.
 The JSON includes the full lists even when the Markdown footer summarizes them.
 It also includes `total_chunks` and `failed_chunks` for the final analysis plan, after fallback recovery.
 These count analysis chunks, not model requests or retry attempts. A nonzero `failed_chunks` means that the
@@ -157,7 +163,8 @@ for the authoritative default values.
   </tr>
   <tr>
     <td><b>enable_review_coverage_footer</b></td>
-    <td>If set to true, the command will display a review coverage footer when the token budget leaves files out of the review.</td>
+    <td>If set to true, the command will display a review coverage footer when source changes were not reviewed or were only partially reviewed, including deleted files represented by filename notices.
+    A review with this footer is published even when <code>publish_output_no_suggestions</code> is false.</td>
   </tr>
   <tr>
     <td><b>enable_large_pr_chunking</b></td>
@@ -455,8 +462,8 @@ On GitLab, a commit with a collapsed, too large or rename only file is reviewed 
 fingerprint includes its SHA.
 
 Set `publish_output_no_suggestions = false` in the `[pr_reviewer]` section
-(`--pr_reviewer.publish_output_no_suggestions=false` on the command line) to skip the comment of a commit where
-nothing was found.
+(`--pr_reviewer.publish_output_no_suggestions=false` on the command line) to skip the comment of a commit with
+no findings and no coverage warning.
 With `inline_key_issues = true`, each finding is published as an inline comment on the commit it was found in,
 anchored to that commit's own diff, so GitHub and GitLab show it as outdated once a later commit changes those lines.
 A finding that cannot be anchored there, for example because its line is outside that commit's diff or the provider
@@ -508,6 +515,13 @@ If a chunk fails or returns malformed output, successful chunks are retained and
 models retry only the pending work. Pending chunks can be split for a smaller model, within
 the call limit; a larger model can also include previously omitted files. Chunks that still
 exceed the model's budget are not sent to it.
+
+When only one chunk is unfinished and all source files are already in the plan, a smaller
+fallback model can review fitting files beside oversized files. This requires a separate
+chunk for every file within the existing limit, including completed chunks. Oversized files
+remain pending for later models. If none of the recovered chunks succeeds, the original
+grouping is restored for the next model. Non-retryable errors stop fallback even when another
+chunk exceeds the budget; this includes guardrail rejections only when reported as non-retryable.
 
 If every fallback is exhausted, successful chunks are published as a partial review with a
 failed-chunk coverage warning, even when `publish_output_no_suggestions = false`. Incomplete
@@ -766,8 +780,8 @@ GitHub and GitLab approves the exact commit it reviewed only when all of these h
 - the computed merge recommendation is `no_concerns_found`;
 - the model returned both a merge recommendation and a risk level, so `require_merge_recommendation` and
   `require_risk_assessment` must be enabled;
-- the review covered the whole pull request: not an incremental review, no file left out or cut short to fit the
-  model's context, and no part of the diff failed;
+- the review covered the whole pull request: not an incremental review, no file left out by the ignore rules or the
+  file-type filter, no file left out or cut short to fit the model's context, and no part of the diff failed;
 - the review completed and its finding state could be updated.
 
 Each `/review` run withdraws the approval PR-Agent gave when it starts, and approves again only when it ends with all

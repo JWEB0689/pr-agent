@@ -149,7 +149,7 @@ integration-dev = ["pr-agent[all]"]
 # Keep this a dependency group rather than a published extra so the vector
 # database drivers stay out of the base install.
 similar-issue = [
-  "pandas",  # imported directly by the qdrant indexing path
+  "pandas",  # imported directly by the LanceDB indexing path
   "pinecone==10.3.0",
   "lancedb==0.41.0",
   "qdrant-client==1.20.0",
@@ -167,7 +167,7 @@ dev = [
 
 [tool.uv]
 # Keep the floor aligned with the patched uv release used by Docker and CI.
-required-version = ">=0.13.7"
+required-version = ">=0.13.10"
 
 [tool.ruff]
 line-length = 120

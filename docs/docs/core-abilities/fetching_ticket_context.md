@@ -106,6 +106,8 @@ Branch names can also be used to link issues, for example:
 On **GitHub**, matching also supports `feature/123-fix-bug` and the optional `config.branch_issue_regex` setting.
 The custom regex must have a capturing group for the issue number; an invalid regex disables branch detection,
 while a regex without a capturing group falls back to the default pattern (up to six digits after a slash or at the start).
+A custom regex that runs longer than 50 ms on the branch name, is longer than 1024 characters, or has counted repeats
+such as `{100}` that multiply to more than 10,000 finds no issue, and the reason is logged.
 On **GitLab**, only branches starting with a 1–6 digit ASCII issue number (no leading zeros) followed by a
 hyphen are recognized.
 The source and target projects must be the same; fork MRs and patterns such as `feature/123-fix-bug` are not inferred.
@@ -170,7 +172,23 @@ choose credential access appropriate for the repositories using the integration.
 The key is sent directly in the `Authorization` header to `https://api.linear.app/graphql`, without a `Bearer`
 prefix. Requests do not follow redirects. No OAuth application or additional service is required.
 
-PR-Agent attempts the first three unique issue references, concurrently and in description order, with no
+### Team key allowlist (optional)
+
+Set `linear.team_keys` in the host configuration to limit which teams can supply ticket context. The team key
+is the prefix in an issue identifier, such as `ENG` in `ENG-123`. Matching is case-insensitive. Links outside
+the allowlist are skipped before any API request and do not count toward the attempt limit.
+
+```toml
+[linear]
+team_keys = ["ENG", "OPS"]
+```
+
+The default `["*"]` allows all teams, and `[]` disables Linear lookups. Invalid entries are ignored;
+a list with no valid entries disables lookups. Repository settings and PR comment commands cannot change this allowlist.
+
+### Ticket limits
+
+PR-Agent attempts the first three unique eligible issue references, concurrently and in description order, with no
 replacement attempts for failed issues. Results are appended after existing native, Asana and Jira tickets,
 without reducing their limits. Descriptions are truncated to 10,000 characters and at most 20 labels are fetched.
 The shared prompt-token budget may further reduce ticket context.
@@ -218,6 +236,21 @@ ASANA__API_TOKEN="YOUR_PERSONAL_ACCESS_TOKEN"
 The token is sent only to Asana's fixed task API endpoint as a Bearer token. When no token is configured or a task is
 not accessible to that token, PR-Agent skips that Asana task instead of evaluating compliance against placeholder
 content. API request timeout can be adjusted with `asana.request_timeout` (10 seconds by default, capped at 60 seconds).
+
+### Project GID allowlist (optional)
+
+Set `asana.project_gids` in the host configuration to limit which projects can supply ticket context. PR-Agent
+checks the task's project memberships returned by the Asana API, not the project in the PR link. A task is included
+if at least one membership matches; tasks without matching project metadata are skipped. These checks happen after
+the request, so out-of-scope tasks still count toward the attempt limit.
+
+```toml
+[asana]
+project_gids = ["123456789012", "234567890123"]
+```
+
+The default `["*"]` allows all tasks, and `[]` disables Asana lookups. Invalid entries are ignored;
+a list with no valid entries disables lookups. Repository settings and PR comment commands cannot change this allowlist.
 
 ### Ticket limits
 

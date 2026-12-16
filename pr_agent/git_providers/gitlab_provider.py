@@ -42,6 +42,7 @@ from pr_agent.git_providers.diff_parsing import to_hunk_only_patch
 from ..algo.comment_identity import (
     PRCodeSuggestionsHeader,
     PRCodeSuggestionsIdentity,
+    PRCommandNoticeIdentity,
     comment_matches_any_identity,
     get_pr_review_comment_identifiers,
 )
@@ -58,8 +59,9 @@ from ..algo.inline_comment_dedup import (
 )
 from ..algo.language_handler import is_valid_file
 from ..algo.mentions import neutralize_gitlab_mentions as _neutralize_gitlab_mentions
+from ..algo.review_finding_state import split_review_state_marker
 from ..algo.token_budget import clip_tokens
-from ..algo.utils import load_large_diff
+from ..algo.utils import get_suggestion_fence, load_large_diff
 from ..config_loader import get_settings
 from ..log import get_logger
 from .git_provider import (
@@ -95,7 +97,7 @@ class IncompleteGitLabDiffError(DiffNotFoundError, IncompleteProviderPullRequest
         "split an unusually large merge request into smaller ones."
     )
     notice = notice_template.format(bot_name="PR-Agent")
-    notice_marker = "<!-- pr-agent:gitlab-incomplete-diff -->"
+    notice_marker = PRCommandNoticeIdentity.INCOMPLETE_GITLAB_DIFF.value
 
 
 class GitLabDiffNotReadyError(IncompleteGitLabDiffError):
@@ -111,6 +113,10 @@ _diff_ready_sleep = time.sleep
 
 # GitLab rejects a merge request title longer than this (HTTP 400).
 MAX_PR_TITLE_GITLAB_LENGTH = 255
+# Official create and update MR API: "Description of the merge request.
+# Limited to 1,048,576 characters." The application setting default is
+# 1.megabyte; exceeding it fails the whole update with HTTP 400.
+MAX_PR_DESCRIPTION_GITLAB_LENGTH = 1_048_576
 
 # Keep requests small: GitLab limits multi-blob GraphQL responses to 20 MB.
 # The wall-clock budget is best-effort while Requests waits for response headers.
@@ -479,7 +485,9 @@ class GitLabProvider(GitProvider):
             path = parser.get(section, "path", fallback=None)
             url = parser.get(section, "url", fallback=None)
             if path and url:
-                out[path.strip('"\' ')] = url.strip('"\' ')
+                path = path.strip().strip('"').strip("'")
+                url = url.strip().strip('"').strip("'")
+                out[path] = url
         return out
 
     def _superproject_path(self) -> str | None:
@@ -646,6 +654,7 @@ class GitLabProvider(GitProvider):
             if "Subproject commit" not in patch:
                 continue
 
+            # Extract old/new SHAs from the hunk
             old_m = re.search(r"^-Subproject commit ([0-9a-f]{7,40})", patch, re.MULTILINE)
             new_m = re.search(r"^\+Subproject commit ([0-9a-f]{7,40})", patch, re.MULTILINE)
             if not (old_m and new_m):
@@ -674,6 +683,7 @@ class GitLabProvider(GitProvider):
 
             get_logger().info(f"[submodule] {sub_path} url={repo_url} -> proj_path={proj_path}")
             sub_diffs = self._compare_submodule(proj_path, old_sha, new_sha)
+            # gitlab.url is the API address, which need not be the one people browse; it is only the fallback.
             sub_web_url = self._submodule_web_urls.get(proj_path) or f"{self.gl.url}/{quote(proj_path, safe='/')}"
             if sub_diffs:
                 self._submodule_links[sub_path] = f"{sub_web_url}/-/compare/{old_sha}...{new_sha}"
@@ -682,6 +692,7 @@ class GitLabProvider(GitProvider):
                 sd_old = sd.get("old_path") or sd.get("a_path") or ""
                 sd_new = sd.get("new_path") or sd.get("b_path") or sd_old
                 if sd_new:
+                    # A file deleted by the bump only exists at the old commit.
                     sd_sha = old_sha if sd.get("deleted_file") else new_sha
                     self._submodule_links[f"{sub_path}/{sd_new}"] = (
                         f"{sub_web_url}/-/blob/{sd_sha}/{quote(sd_new, safe='/')}"
@@ -693,6 +704,7 @@ class GitLabProvider(GitProvider):
                     "new_file": sd.get("new_file", False),
                     "deleted_file": sd.get("deleted_file", False),
                     "renamed_file": sd.get("renamed_file", False),
+                    # Skip parent reads only when both refs keep the gitlink at the same path.
                     "_submodule_child": (
                         ch.get("a_mode") == ch.get("b_mode") == "160000"
                         and ch.get("old_path") == ch.get("new_path")
@@ -1684,7 +1696,12 @@ class GitLabProvider(GitProvider):
                 pr_title = _neutralize_gitlab_mentions(pr_title)
                 pr_title = self.limit_title_characters(pr_title, MAX_PR_TITLE_GITLAB_LENGTH)
                 self.mr.title = pr_title
-            self.mr.description = _neutralize_gitlab_mentions(pr_body)
+            # Neutralization can grow the body the same way; cap after that
+            # rewrite so an overlong description cannot fail a title update.
+            pr_body = self.limit_description_characters(
+                _neutralize_gitlab_mentions(pr_body), MAX_PR_DESCRIPTION_GITLAB_LENGTH
+            )
+            self.mr.description = pr_body
             self.mr.save()
         except (GitlabError, RequestException) as e:
             get_logger().exception(f"Could not update merge request {self.id_mr} description: {e}")
@@ -2138,8 +2155,7 @@ class GitLabProvider(GitProvider):
         if is_temporary and not get_settings().config.publish_output_progress:
             get_logger().debug(f"Skipping publish_comment for temporary comment: {mr_comment}")
             return None
-        mr_comment = self.limit_output_characters(
-            _neutralize_gitlab_mentions(mr_comment), self.max_comment_chars)
+        note_body = self._publishable_note(mr_comment)
         # Reply to the triggering GitLab discussion only when explicitly enabled and available.
         if (not is_temporary and self.should_reply_to_trigger_comment()
                 and (comment_id := get_settings().get("comment_id", ""))):
@@ -2152,7 +2168,7 @@ class GitLabProvider(GitProvider):
         # thread (discussion) instead of a plain note. Temporary progress comments are never threaded.
         if as_thread and not is_temporary:
             try:
-                discussion = self.mr.discussions.create({'body': mr_comment})
+                discussion = self.mr.discussions.create({'body': note_body})
             except (GitlabError, RequestException) as e:
                 get_logger().warning(f"Failed to publish comment as a thread, falling back to a note: {e}")
             else:
@@ -2164,14 +2180,22 @@ class GitLabProvider(GitProvider):
                 except (GitlabError, RequestException, KeyError, IndexError, TypeError) as e:
                     get_logger().warning(f"Published review thread but failed to fetch its note: {e}")
                     return None
-        comment = self.mr.notes.create({'body': mr_comment})
+        comment = self.mr.notes.create({'body': note_body})
         if is_temporary:
             self.temp_comments.append(comment)
         return comment
 
     def edit_comment(self, comment, body: str):
-        body = self.limit_output_characters(_neutralize_gitlab_mentions(body), self.max_comment_chars)
-        self.mr.notes.update(comment.id,{'body': body} )
+        self.mr.notes.update(comment.id, {'body': self._publishable_note(body)})
+
+    def _publishable_note(self, body: str) -> str:
+        text, marker = split_review_state_marker(body)
+        text = _neutralize_gitlab_mentions(text)
+        if not marker:
+            return self.limit_output_characters(text, self.max_comment_chars)
+        # the state marker is hidden and must stay byte for byte, or the next run sees changed findings
+        text = self.limit_output_characters(text, max(self.max_comment_chars - len(marker) - 3, 0))
+        return "\n\n".join(part for part in (text, marker) if part) + "\n"
 
     def unresolve_comment_thread(self, comment):
         try:
@@ -2489,7 +2513,7 @@ class GitLabProvider(GitProvider):
         return comments
 
     def reply_to_comment_from_comment_id(self, comment_id: int, body: str):
-        body = self.limit_output_characters(_neutralize_gitlab_mentions(body), self.max_comment_chars)
+        body = self._publishable_note(body)
         discussion = self.mr.discussions.get(comment_id)
         return discussion.notes.create({'body': body})
 
@@ -2731,8 +2755,9 @@ class GitLabProvider(GitProvider):
                 diff_patch = difflib.unified_diff(old_code_snippet.split('\n'),
                                             new_code_snippet.split('\n'), n=999)
                 patch_orig = "\n".join(diff_patch)
-                patch = "\n".join(patch_orig.splitlines()[5:]).strip('\n')
-                diff_code = f"\n\n```diff\n{patch.rstrip()}\n```"
+                patch = "\n".join(split_diff_lines(patch_orig)[5:]).strip('\n').rstrip(" \t\r\n")
+                fence = get_suggestion_fence(patch)
+                diff_code = f"\n\n{fence}diff\n{patch}\n{fence}"
                 body_fallback += diff_code
                 body_fallback = _neutralize_gitlab_mentions(body_fallback)
 
@@ -3562,8 +3587,8 @@ class GitLabProvider(GitProvider):
         """
         max_tokens = get_settings().get("CONFIG.MAX_COMMITS_TOKENS", None)
         try:
-            commits = list(self.mr.commits(per_page=100))
-            commit_messages_list = [getattr(commit, 'message', '') or '' for commit in commits]
+            commits = list(self.mr.commits(per_page=100)._list)
+            commit_messages_list = [commit['message'] for commit in commits]
             commit_messages_str = "\n".join([f"{i + 1}. {message}" for i, message in enumerate(commit_messages_list)])
             if commits:
                 self._cache_latest_commit_url(commits[0])

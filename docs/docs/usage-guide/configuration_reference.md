@@ -72,6 +72,7 @@ See [Configuration options](../usage-guide/configuration_options.md#global-confi
 | `skip_keys` | [] |  |
 | `custom_reasoning_model` | false | when true, disables system messages and temperature controls for models that don't support chat-style inputs |
 | `system_instructions` | "" | Host-only instructions appended to every command's system prompt; repository settings and comment arguments cannot set it. |
+| `custom_comment_footer` | "" | Host-only Markdown text added to the end of command results, including /describe PR descriptions. See [docs](additional_configurations.md). |
 | `response_language` | "en-US" | PR response locale (e.g., "en-US", "it-IT"), also used for fixed comment text; applies only during each command. See additional_configurations.md. |
 | `repo_context_files` | ["AGENTS.md"] | Prompt context files: paths, alternatives, globs, sibling entries; [] disables. See [docs](additional_configurations.md). |
 | `repo_context_from_default_branch` | true | Read repo context files from the repository default branch (trusts only default-branch content). Set to false to read from the PR target branch instead. |
@@ -231,7 +232,7 @@ it cannot verify the status-changing actor or historical defaults. Dismissed fin
 | `minimal_minutes_for_incremental_review` | 0 |  |
 | `enable_intro_text` | true |  |
 | `enable_help_text` | false | Determines whether to include help text in the PR review. |
-| `enable_review_coverage_footer` | true |  |
+| `enable_review_coverage_footer` | true | Publish warnings about skipped or clipped files even when publish_output_no_suggestions=false. |
 | `enable_large_pr_chunking` | false | large-diff chunking (opt-in). When the token budget leaves files out of the review, split the diff into chunks, review each chunk, and merge the per-chunk results into one review. |
 | `max_number_of_calls` | 3 | maximum number of chunk review calls, used only when enable_large_pr_chunking is true |
 
@@ -259,7 +260,7 @@ See [Describe](../commands/describe.md#configuration-options).
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `publish_description_as_comment` | false |  |
+| `publish_description_as_comment` | false | When true, publish a comment; [local Git](local_git_provider.md#output-files) writes it to `local.description_path`. |
 | `publish_description_as_comment_persistent` | true |  |
 
 **changes walkthrough section**
@@ -362,7 +363,7 @@ See [GitHub](../installation/github.md#run-as-a-github-app).
 | `ratelimit_retries` | 5 | Host-only total attempts for retryable GitHub diff collection failures, including rate limits and transient API errors. Integer-valued floats and integer strings are accepted. Zero returns None without collecting a diff. A negative integer attempt limit retries indefinitely. Boolean, non-finite, non-integral float, and unparseable values fall back to 5 with a warning. |
 | `seconds_between_requests` | 0 | seconds between API requests; 0 = no pacing (1.59 behaviour) |
 | `seconds_between_writes` | 0 | seconds between write calls; 0 = no pacing (1.59 behaviour) |
-| `api_retries` | 0 | max retries per request with backoff; 0 = no retries (1.59 behaviour) |
+| `api_retries` | 0 | max retries per request with backoff; 0 = no retries (1.59 behaviour), but the first PR read retries a 5xx or connection error 3 times |
 | `polling_request_timeout` | 10 | total seconds for comment-history fallback; positive values capped at 60 |
 | `polling_repositories` | [] | Host-only allowlist of GitHub repositories ("owner/repo") whose mention notifications polling may process. Empty disables all polling notifications. Repository settings and comment arguments cannot change this list |
 | `base_url` | "https://api.github.com" |  |
@@ -536,8 +537,8 @@ See [OpenRouter](../usage-guide/changing_a_model.md#openrouter).
 | `provider_only` | [] | restrict routing to these upstream providers only, a hard allowlist (e.g. ["z-ai"]); empty = OpenRouter default routing |
 | `provider_order` | [] | preferred provider order; ignored when provider_only is set; empty = unset |
 | `allow_fallbacks` | true | when provider_order is set, allow routing beyond the listed providers |
-| `reasoning_effort` | "" | Invalid reasoning_effort values are warned about and treated as unset. Empty inherits config.reasoning_effort for reasoning-capable models (probed against litellm's bundled reasoning metadata or the Grok registry, or listed in additional_reasoning_effort_models). Valid values: "none", "minimal", "low", "medium", "high", "xhigh", "max". OpenRouter normalizes "max" to "xhigh" for LiteLLM/OpenRouter compatibility. Model-specific support varies. For models not covered by PR-Agent's clamps, do not assume "none" disables reasoning; check the selected model and provider's support. |
-| `reasoning_max_tokens` | 0 | Use a positive value to override global effort and non-none OpenRouter-specific efforts. Keep reasoning disabled for explicit openrouter.reasoning_effort = "none", except on Grok 4.5/4.6, Gemini 3.7/3.8 Flash, Gemini 4 Argon, and the GPT-6 models whose pages omit "none" (GPT-6 Astra and GPT-6.1 Sol). Clamp "none" to the lowest supported effort there before applying the budget, so a positive budget wins. Keep max_tokens greater than the reasoning budget where the provider requires it. |
+| `reasoning_effort` | "" | Invalid reasoning_effort values are warned about and treated as unset. Empty inherits config.reasoning_effort for reasoning-capable models (probed against litellm's bundled reasoning metadata or the Grok registry, or listed in additional_reasoning_effort_models). Valid values: "none", "minimal", "low", "medium", "high", "xhigh", "max". After model-specific clamps, OpenRouter normalizes remaining "max" values to "xhigh" for LiteLLM/OpenRouter compatibility. Model-specific support varies. For models not covered by PR-Agent's clamps, do not assume "none" disables reasoning; check the selected model and provider's support. |
+| `reasoning_max_tokens` | 0 | Use a positive value to override global effort and non-none OpenRouter-specific efforts. Keep reasoning disabled for explicit openrouter.reasoning_effort = "none", except on Grok 4.5/4.6, Gemini 3.7/3.8 Flash, Gemini 4 Argon/Hydrogen, and the GPT-6 models whose pages omit "none" (GPT-6 Astra and GPT-6.1 Sol). Clamp "none" to the lowest supported effort there before applying the budget, so a positive budget wins. Keep max_tokens greater than the reasoning budget where the provider requires it. |
 | `max_tokens` | 0 | hard cap on completion tokens for the request; 0 = unset |
 
 
@@ -651,6 +652,7 @@ See [Asana](../core-abilities/fetching_ticket_context.md#asana-integration).
 | Key | Default | Description |
 | --- | --- | --- |
 | `request_timeout` | 10 | seconds allowed for each Asana task API request |
+| `project_gids` | ["*"] | Host-only Asana project GIDs; ["*"] allows all, [] disables lookup. See core-abilities/fetching_ticket_context.md |
 
 
 ## `[linear]` {#linear}
@@ -660,6 +662,7 @@ See [Linear](../core-abilities/fetching_ticket_context.md#linear-integration).
 | Key | Default | Description |
 | --- | --- | --- |
 | `request_timeout` | 10 | seconds allowed for each Linear issue API request |
+| `team_keys` | ["*"] | Host-only Linear team keys; ["*"] allows all, [] disables lookup. See core-abilities/fetching_ticket_context.md |
 
 
 ## `[azure_devops]` {#azure_devops}
